@@ -1,4 +1,4 @@
-name: Hermes Hosting CI
+name: Portal CI
 on:
   pull_request:
   push:
@@ -8,13 +8,17 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # SHA-256 repositories may not expose GitHub's synthetic PR merge object
+          # to all checkout clients. Validate the exact PR head commit instead.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run lint
