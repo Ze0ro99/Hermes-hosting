@@ -1,0 +1,8 @@
+{
+  "name": "Foresight Paths Observatory",
+  "description": "Explore Insights and Discover New Paths with source-attributed global news, geospatial event mapping, evidence analysis, scenario exploration, and AI-assisted project reviews.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

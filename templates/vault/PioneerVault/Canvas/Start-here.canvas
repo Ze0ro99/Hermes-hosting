@@ -1,0 +1,23 @@
+{
+  "nodes": [
+    {
+      "id": "start-group",
+      "type": "group",
+      "x": 0,
+      "y": 0,
+      "width": 760,
+      "height": 300,
+      "label": "PioneerVault — start here"
+    },
+    {
+      "id": "welcome-note",
+      "type": "text",
+      "x": 40,
+      "y": 60,
+      "width": 680,
+      "height": 180,
+      "text": "# Local knowledge workspace\n\nAdd source-attributed evidence, agent drafts and contract specifications here. This example is a template, not a factual report."
+    }
+  ],
+  "edges": []
+}

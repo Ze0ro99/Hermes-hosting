@@ -1,0 +1,252 @@
+name: Cloudflare Worker Preview (GitHub Actions)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open same-repository portal pull request number
+        required: true
+        type: string
+      head_sha:
+        description: Exact 64-character SHA-256 branch head to preview
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: cloudflare-preview-pr-${{ github.event.pull_request.number || inputs.pr_number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.action != 'closed' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Verify trusted same-repository PR and deployment credentials
+        shell: bash
+        env:
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${PR_HEAD_REPO}" != "${REPOSITORY}" ]]; then
+            echo "::error::Cloudflare credentials are never used for forked pull requests."
+            exit 1
+          fi
+          if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ || ! "${PR_HEAD_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Preview request needs a numeric PR number and exact SHA-256 commit."
+            exit 1
+          fi
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            pr_payload="$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}")"
+            actual_head_repo="$(jq -r '.head.repo.full_name // empty' <<< "${pr_payload}")"
+            actual_head_ref="$(jq -r '.head.ref // empty' <<< "${pr_payload}")"
+            actual_head_sha="$(jq -r '.head.sha // empty' <<< "${pr_payload}")"
+            actual_base="$(jq -r '.base.ref // empty' <<< "${pr_payload}")"
+            actual_state="$(jq -r '.state // empty' <<< "${pr_payload}")"
+            if [[ "${actual_head_repo}" != "${REPOSITORY}" || "${actual_base}" != "main" || "${actual_state}" != "open" || "${actual_head_ref}" != portal/* || "${actual_head_sha}" != "${PR_HEAD_SHA}" ]]; then
+              echo "::error::Manual Preview is restricted to an open same-repository portal/* PR at the exact requested SHA."
+              exit 1
+            fi
+          fi
+          for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required GitHub Actions secret ${name} is missing."
+              exit 1
+            fi
+            echo "${name}: present (value withheld)"
+          done
+
+      - name: Download the exact pull-request head (SHA-256 repository)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PR_HEAD_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Expected the exact 64-character SHA-256 pull-request head."
+            exit 1
+          fi
+          archive="${RUNNER_TEMP}/foresight-pr-${PR_NUMBER}.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${PR_HEAD_SHA}" \
+            --output "${archive}"
+          tar -xzf "${archive}" --no-same-owner --strip-components=1 -C "${GITHUB_WORKSPACE}"
+          rm -f "${archive}"
+          test -s package-lock.json
+          test -s wrangler.jsonc
+          test -s cloudflare-worker.ts
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Build the exact OpenNext Worker artifact with its deterministic Preview origin
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          NEXT_PUBLIC_SITE_URL: https://pr-${{ github.event.pull_request.number || inputs.pr_number }}-foresight-paths-m.kamelkadah910.workers.dev
+        run: |
+          set -euo pipefail
+          test -n "${PR_NUMBER}"
+          npm run build:cloudflare
+
+      - name: Create or update isolated Cloudflare Preview
+        id: deploy_preview
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head_sha }}
+        run: |
+          set -euo pipefail
+          npx wrangler whoami
+          output="$(npx wrangler preview --name "pr-${PR_NUMBER}" --json)"
+          printf '%s\n' "${output}"
+          # Wrangler prints human-readable progress before the final JSON document.
+          # Start parsing at the first JSON object rather than piping the whole log to jq.
+          json_line="$(printf '%s\n' "${output}" | awk '/^[[:space:]]*[{]$/ { print NR; exit }')"
+          if [[ -z "${json_line}" ]]; then
+            echo "::error::Wrangler Preview completed without a JSON deployment response."
+            exit 1
+          fi
+          json_output="$(printf '%s\n' "${output}" | tail -n "+${json_line}")"
+          preview_url="$(printf '%s' "${json_output}" | jq -er '.preview.urls[0]')"
+          case "${preview_url}" in
+            https://*.workers.dev) ;;
+            *)
+              echo "::error::Wrangler did not return an expected Cloudflare workers.dev Preview URL."
+              exit 1
+              ;;
+          esac
+          echo "preview_url=${preview_url}" >> "${GITHUB_OUTPUT}"
+          echo "deployed_sha=${PR_HEAD_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Smoke-test the Preview application and health endpoint
+        shell: bash
+        env:
+          PREVIEW_URL: ${{ steps.deploy_preview.outputs.preview_url }}
+        run: |
+          set -euo pipefail
+          test -n "${PREVIEW_URL}"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 12 --max-time 45 "${PREVIEW_URL}/" \
+            --output "${RUNNER_TEMP}/foresight-preview-home.html"
+          grep -qi "Foresight Paths" "${RUNNER_TEMP}/foresight-preview-home.html"
+          asset_path="$(grep -oE '/_next/static/[^" ]+\.js' "${RUNNER_TEMP}/foresight-preview-home.html" | head -n 1)"
+          test -n "${asset_path}"
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 12 --max-time 45 -D "${RUNNER_TEMP}/static-asset.headers" \
+            "${PREVIEW_URL}${asset_path}" --output "${RUNNER_TEMP}/static-asset.js"
+          echo "Static asset response headers:"
+          grep -Ei '^(HTTP/|x-content-type-options:|referrer-policy:|strict-transport-security:|cache-control:)' "${RUNNER_TEMP}/static-asset.headers" || true
+          for expected in \
+            '^x-content-type-options: nosniff' \
+            '^referrer-policy: strict-origin-when-cross-origin' \
+            '^strict-transport-security: max-age=63072000' \
+            '^cache-control: public, max-age=31536000, immutable'; do
+            if ! grep -qi "${expected}" "${RUNNER_TEMP}/static-asset.headers"; then
+              echo "::error::Static asset response is missing expected header: ${expected}"
+              exit 1
+            fi
+          done
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 12 --max-time 45 "${PREVIEW_URL}/api/health" \
+            --output "${RUNNER_TEMP}/foresight-preview-health.json"
+          jq -e '.services.application == "ok"' "${RUNNER_TEMP}/foresight-preview-health.json" >/dev/null
+          echo "Preview homepage and /api/health passed."
+
+      - name: Report account-wide Cloudflare Workers daily usage
+        if: always()
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bash scripts/report-cloudflare-worker-usage.sh
+
+      - name: Report sanitized primary Worker exception details
+        if: always()
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bash scripts/report-cloudflare-worker-exceptions.sh
+
+      - name: Publish the Preview URL on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head_sha }}
+          PREVIEW_URL: ${{ steps.deploy_preview.outputs.preview_url }}
+        run: |
+          set -euo pipefail
+          body="$(printf '%s\n' \
+            '<!-- foresight-cloudflare-preview -->' \
+            '## Cloudflare Preview — GitHub Actions' \
+            '' \
+            "Preview: ${PREVIEW_URL}" \
+            '' \
+            "Exact source SHA: \`${PR_HEAD_SHA}\`" \
+            'Environment: Cloudflare Preview (Testnet / Supabase Dev configuration)' \
+            'Smoke tests: homepage and /api/health passed.' \
+            '' \
+            'This is an isolated Preview only; no Production deployment or Mainnet data migration was performed.')"
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="${body}" >/dev/null
+
+  cleanup:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download default-branch Wrangler configuration (SHA-256-safe)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${DEFAULT_BRANCH}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Unexpected default branch name."
+            exit 1
+          fi
+          archive="${RUNNER_TEMP}/foresight-default-branch.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/${DEFAULT_BRANCH}" \
+            --output "${archive}"
+          tar -xzf "${archive}" --no-same-owner --strip-components=1 -C "${GITHUB_WORKSPACE}"
+          rm -f "${archive}"
+          test -s wrangler.jsonc
+      - name: Delete the closed pull-request Preview
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: npx --yes wrangler@4.172.1 --config wrangler.jsonc preview delete --name "pr-${PR_NUMBER}" --skip-confirmation

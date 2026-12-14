@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Foresight Paths</title>
+  <desc id="desc">A compass-like globe with connected trajectory nodes.</desc>
+  <defs>
+    <linearGradient id="g" x1="70" y1="430" x2="442" y2="82" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#22d3ee"/>
+      <stop offset=".55" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#090b18"/>
+  <circle cx="256" cy="256" r="166" fill="none" stroke="url(#g)" stroke-width="14"/>
+  <ellipse cx="256" cy="256" rx="72" ry="166" fill="none" stroke="#64748b" stroke-width="8" opacity=".7"/>
+  <path d="M98 256h316M132 170c76 44 172 44 248 0M132 342c76-44 172-44 248 0" fill="none" stroke="#64748b" stroke-width="8" opacity=".55"/>
+  <path d="M148 338 236 250 300 282 386 154" fill="none" stroke="url(#g)" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="148" cy="338" r="17" fill="#22d3ee"/>
+  <circle cx="236" cy="250" r="17" fill="#8b5cf6"/>
+  <circle cx="300" cy="282" r="17" fill="#a78bfa"/>
+  <circle cx="386" cy="154" r="21" fill="#f472b6" stroke="#090b18" stroke-width="7"/>
+</svg>

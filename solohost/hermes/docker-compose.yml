@@ -1,0 +1,267 @@
+services:
+  hermes:
+    image: nousresearch/hermes-agent:v0.23.6
+    restart: unless-stopped
+    working_dir: /workspace
+    labels:
+      pi.ui.primary: "true"
+    ports:
+      - "127.0.0.1:19119:9119"
+    volumes:
+      - hermes_home:/home/hermes/.hermes
+      - hermes_workspace:/workspace
+    environment:
+      - HERMES_HOME=/home/hermes/.hermes
+      - HERMES_UID=${UID:-501}
+      - HERMES_GID=${GID:-20}
+      - HERMES_MODEL_PROVIDER=${HERMES_MODEL_PROVIDER:-dmr}
+      - HERMES_DMR_MODEL=${HERMES_DMR_MODEL:-ai/smollm2}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      - FORESIGHT_MCP_URL=${FORESIGHT_MCP_URL:-https://foresight-paths-mainnet.vercel.app/api/mcp}
+      - FORESIGHT_SUPABASE_PUBLISHABLE_KEY=${FORESIGHT_SUPABASE_PUBLISHABLE_KEY:-}
+      - FORESIGHT_HERMES_PAIRING_CODE=${FORESIGHT_HERMES_PAIRING_CODE:-}
+      - FORESIGHT_HERMES_API_URL=${FORESIGHT_HERMES_API_URL:-https://zbnhrfndkonltgvwsiev.supabase.co/functions/v1/hermes-runtime}
+      - HERMES_CUSTOM_API_KEY=${HERMES_CUSTOM_API_KEY:-}
+      - HERMES_CUSTOM_BASE_URL=${HERMES_CUSTOM_BASE_URL:-}
+      - HERMES_CUSTOM_MODEL=${HERMES_CUSTOM_MODEL:-}
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:-admin}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD}
+      - PYTHONUNBUFFERED=1
+    command:
+      - /bin/bash
+      - -lc
+      - |
+        set -eu
+        mkdir -p "/home/hermes/.hermes"
+        secret_file="/home/hermes/.hermes/.dashboard-auth-secret"
+        if [ -s "$$secret_file" ]; then
+          export HERMES_DASHBOARD_BASIC_AUTH_SECRET="$$(cat "$$secret_file")"
+        else
+          HERMES_DASHBOARD_BASIC_AUTH_SECRET="$$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          umask 077
+          printf '%s\n' "$$HERMES_DASHBOARD_BASIC_AUTH_SECRET" > "$$secret_file"
+          export HERMES_DASHBOARD_BASIC_AUTH_SECRET
+        fi
+        python - <<'PY'
+        import os
+        import urllib.request
+        from pathlib import Path
+        import yaml
+
+        home = Path(os.environ.get("HERMES_HOME", "/home/hermes/.hermes"))
+        config_path = home / "config.yaml"
+        try:
+            config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        except FileNotFoundError:
+            config = {}
+
+        provider = os.environ.get("HERMES_MODEL_PROVIDER", "dmr").strip().lower()
+        if provider == "dmr":
+            dmr_url = os.environ.get("HERMES_DMR_URL", "").strip()
+            dmr_model = os.environ.get("HERMES_DMR_MODEL", "ai/smollm2").strip()
+            if not dmr_url or not dmr_model:
+                raise SystemExit("Docker Model Runner is not available. Enable it in Pi Desktop or select Gemini.")
+            model_config = {
+                "provider": "custom",
+                "default": dmr_model,
+                "base_url": dmr_url.rstrip("/"),
+                "context_length": 8192,
+                "api_key": "docker-model-runner",
+            }
+        elif provider == "gemini":
+            api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+            if not api_key:
+                raise SystemExit("GEMINI_API_KEY is required when the Gemini provider is selected.")
+            model_config = {
+                "provider": "gemini",
+                "default": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip(),
+                "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            }
+        elif provider == "custom":
+            api_key = os.environ.get("HERMES_CUSTOM_API_KEY", "").strip()
+            base_url = os.environ.get("HERMES_CUSTOM_BASE_URL", "").strip()
+            model = os.environ.get("HERMES_CUSTOM_MODEL", "").strip()
+            if not api_key or not base_url.startswith("https://") or not model:
+                raise SystemExit("Custom provider requires an HTTPS endpoint, model name, and API key.")
+            model_config = {
+                "provider": "custom",
+                "default": model,
+                "base_url": base_url.rstrip("/"),
+                "api_key": api_key,
+            }
+        else:
+            raise SystemExit("Unsupported HERMES_MODEL_PROVIDER. Choose dmr, gemini, or custom.")
+
+        config["model"] = model_config
+
+        mcp_servers = config.get("mcp_servers")
+        if not isinstance(mcp_servers, dict):
+            mcp_servers = {}
+        mcp_servers["foresight_paths"] = {
+            "url": os.environ.get(
+                "FORESIGHT_MCP_URL",
+                "https://foresight-paths-mainnet.vercel.app/api/mcp",
+            ),
+            "timeout": 30,
+            "connect_timeout": 15,
+            "tools": {
+                "include": [
+                    "get_4d_observatory_snapshot",
+                    "get_global_news",
+                    "get_active_hazards",
+                    "get_risk_assessments",
+                    "get_source_status",
+                    "get_scenario_forecasts",
+                    "get_read_only_agent_templates",
+                    "get_agent_catalog_drafts",
+                    "get_pi_mainnet_fee_quote",
+                ],
+            },
+        }
+        config["mcp_servers"] = mcp_servers
+
+        # Skills are sourced from this immutable Foresight repository commit.
+        # A failed refresh leaves the last known local copy in place.
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        skill_revision = "f1bccbbf84a868664e8ffbf18c36f1e09b43ea9f3f2babd233b0f6bcc45cdd18"
+        skill_specs = [
+            ("foresight-agent-builder", "Foresight Paths Agent Builder"),
+            ("foresight-skill-authoring", "Foresight Skill Authoring"),
+            ("foresight-knowledge-research", "Foresight Knowledge Research"),
+            ("foresight-agent-architect", "Foresight Agent Architect"),
+            ("foresight-contract-spec-review", "Foresight Contract Specification Review"),
+            ("foresight-obsidian-curator", "Foresight Obsidian Curator"),
+        ]
+
+        def fetch_skill(spec):
+            skill_name, expected_heading = spec
+            skill_url = (
+                "https://raw.githubusercontent.com/Ze0ro99/Foresight-Paths-M/"
+                + skill_revision
+                + "/solohost/hermes/skills/"
+                + skill_name
+                + "/SKILL.md"
+            )
+            request = urllib.request.Request(
+                skill_url,
+                headers={"User-Agent": "Foresight-Hermes-Skill-Sync/1.0"},
+            )
+            with urllib.request.urlopen(request, timeout=6) as response:
+                skill_content = response.read(65537)
+            if len(skill_content) > 65536:
+                raise ValueError("skill file exceeds the 64 KiB limit")
+            decoded = skill_content.decode("utf-8")
+            parts = decoded.split("---", 2)
+            if (
+                len(parts) != 3
+                or parts[0].strip()
+                or ("name: " + skill_name) not in parts[1].splitlines()
+                or expected_heading not in decoded
+            ):
+                raise ValueError("skill metadata or expected heading did not match")
+            return skill_name, skill_content
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            pending = {executor.submit(fetch_skill, spec): spec for spec in skill_specs}
+            for future in as_completed(pending):
+                skill_name = pending[future][0]
+                try:
+                    resolved_name, skill_content = future.result()
+                    skill_dir = home / "skills" / resolved_name
+                    skill_dir.mkdir(parents=True, exist_ok=True)
+                    target = skill_dir / "SKILL.md"
+                    temporary = skill_dir / ".SKILL.md.tmp"
+                    temporary.write_bytes(skill_content)
+                    os.chmod(temporary, 0o600)
+                    temporary.replace(target)
+                    print(resolved_name + " skill refreshed from pinned Foresight revision.")
+                except Exception:
+                    print(skill_name + " skill refresh unavailable or invalid; keeping its existing local copy.")
+
+        config_path.write_text(
+            yaml.safe_dump(config, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        print("Hermes provider and Foresight read-only MCP configuration prepared; credentials are not printed.")
+        PY
+        mkdir -p "/home/hermes/.hermes/foresight-runtime"
+        chmod 700 "/home/hermes/.hermes/foresight-runtime"
+        cat > "/home/hermes/.hermes/foresight-runtime/heartbeat.mjs" <<'HERMES_RUNTIME_JS'
+        import {createPrivateKey,createPublicKey,generateKeyPairSync,randomUUID,sign} from "node:crypto";
+        import {chmod,mkdir,readFile,rename,writeFile} from "node:fs/promises";
+        import {hostname} from "node:os";
+        import {join} from "node:path";
+        const home=process.env.HERMES_HOME||"/home/hermes/.hermes",dir=join(home,"foresight-runtime");
+        const privatePath=join(dir,"device-private.pem"),statePath=join(dir,"device.json");
+        const endpoint=new URL(process.env.FORESIGHT_HERMES_API_URL||"");
+        const apiKey=process.env.FORESIGHT_SUPABASE_PUBLISHABLE_KEY||"";
+        let pairingCode=process.env.FORESIGHT_HERMES_PAIRING_CODE||"";
+        if(endpoint.protocol!=="https:"||endpoint.hostname!=="zbnhrfndkonltgvwsiev.supabase.co")throw new Error("HERMES_ENDPOINT_NOT_ALLOWED");
+        if(!apiKey.startsWith("sb_publishable_"))throw new Error("SUPABASE_PUBLISHABLE_KEY_REQUIRED; service-role keys are forbidden");
+        await mkdir(dir,{recursive:true,mode:0o700});await chmod(dir,0o700);
+        async function post(payload){
+         const response=await fetch(endpoint,{method:"POST",headers:{apikey:apiKey,"Content-Type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)});
+         const data=await response.json().catch(()=>null);
+         if(!response.ok||!data||data.ok!==true)throw new Error(typeof data?.error==="string"?data.error:"HERMES_REQUEST_FAILED");
+         return data;
+        }
+        async function keys(){
+         try{const pem=await readFile(privatePath,"utf8");await chmod(privatePath,0o600);const priv=createPrivateKey(pem);
+          return {privateKey:priv,publicKey:createPublicKey(priv).export({type:"spki",format:"der"}).toString("base64")};
+         }catch(e){if(e?.code!=="ENOENT")throw e;}
+         const kp=generateKeyPairSync("ed25519",{publicKeyEncoding:{type:"spki",format:"der"},privateKeyEncoding:{type:"pkcs8",format:"pem"}});
+         await writeFile(privatePath,kp.privateKey,{mode:0o600,flag:"wx"});
+         return {privateKey:createPrivateKey(kp.privateKey),publicKey:kp.publicKey.toString("base64")};
+        }
+        async function save(s){const tmp=statePath+".tmp";await writeFile(tmp,JSON.stringify(s),{mode:0o600});await rename(tmp,statePath);await chmod(statePath,0o600);}
+        const k=await keys();let state=null;
+        try{state=JSON.parse(await readFile(statePath,"utf8"));}catch(e){if(e?.code!=="ENOENT")throw e;}
+        async function pair(){
+         if(!pairingCode)throw new Error("PAIRING_CODE_REQUIRED");
+         const result=await post({action:"pair",pairingCode,publicKeySpkiBase64:k.publicKey,deviceLabel:hostname().replace(/[^A-Za-z0-9._ -]/g,"").slice(0,72)||"SoloHost Hermes"});
+         if(typeof result.deviceId!=="string")throw new Error("PAIRING_RESPONSE_INVALID");
+         state={deviceId:result.deviceId,pairedAt:new Date().toISOString()};await save(state);pairingCode="";delete process.env.FORESIGHT_HERMES_PAIRING_CODE;
+         console.log("Hermes paired; private key remains in local persistent volume.");
+        }
+        async function beat(){
+         const occurredAt=new Date().toISOString(),receiptId=randomUUID();
+         const canonical=JSON.stringify({schema:"foresight.hermes.heartbeat.v1",deviceId:state.deviceId,receiptId,occurredAt});
+         const signatureBase64=sign(null,Buffer.from(canonical),k.privateKey).toString("base64");
+         await post({action:"heartbeat",deviceId:state.deviceId,receiptId,occurredAt,signatureBase64});
+         console.log("Foresight Hermes liveness heartbeat accepted.");
+        }
+        const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+        if(!state?.deviceId){for(;;){try{await pair();break;}catch(e){console.error("Hermes pairing failed:",String(e?.message||"unknown").slice(0,100));if(!pairingCode)process.exit(0);await sleep(60000);}}}
+        for(;;){try{await beat();}catch(e){console.error("Hermes heartbeat failed:",String(e?.message||"unknown").slice(0,100));}await sleep(300000);}
+        
+        HERMES_RUNTIME_JS
+        chmod 600 "/home/hermes/.hermes/foresight-runtime/heartbeat.mjs"
+        if [ -s "/home/hermes/.hermes/foresight-runtime/device.json" ] || [ -n "$FORESIGHT_HERMES_PAIRING_CODE" ]; then
+          node "/home/hermes/.hermes/foresight-runtime/heartbeat.mjs" >> "/home/hermes/.hermes/foresight-runtime/heartbeat.log" 2>&1 &
+        fi
+        exec hermes dashboard --host 0.0.0.0 --port 9119 --no-open
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9119/api/status', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    models:
+      hermes-llm:
+        endpoint_var: HERMES_DMR_URL
+        model_var: HERMES_DMR_MODEL
+
+volumes:
+  hermes_home:
+  hermes_workspace:
+
+models:
+  hermes-llm:
+    model: ${HERMES_DMR_MODEL:-ai/smollm2}
+    context_size: 8192

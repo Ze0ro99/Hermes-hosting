@@ -1,0 +1,18 @@
+title: Foresight Local Compute Worker
+eyebrow: SoloHost App
+description: |
+  A loopback-only deterministic worker that uses this Pi Desktop device's local CPU.
+  It accepts a small allowlist of bounded jobs, returns Ed25519-signed local receipts,
+  and does not connect to a Pi coordinator or issue rewards.
+output_file: .env
+after_save: >
+  Saved. Install or redeploy this local worker in Pi Desktop.
+  The API is bound to 127.0.0.1 on the host and requires the local bearer token.
+  This is a local execution prototype, not Pi's official distributed-compute coordinator.
+fields:
+  - name: FORESIGHT_WORKER_TOKEN
+    label: Local worker API token
+    type: password
+    required: true
+    preserve_if_blank: true
+    help: Use a random secret with at least 32 characters. This token is only for local requests to the loopback worker API; never reuse a Pi, Supabase, Gemini, or wallet secret.

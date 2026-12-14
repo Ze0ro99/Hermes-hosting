@@ -1,0 +1,130 @@
+name: Mainnet Production Public Reachability
+
+on:
+  push:
+    branches:
+      - feat/pi-mainnet-monthly-pass-payments
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mainnet-public-reachability
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      VERCEL_ORG_ID: team_F1QAXWYDoABSfuGxahv9FQOW
+      VERCEL_PROJECT_ID: prj_xgur8P6JD4PXgIpUO7BN8wlC5fd3
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Confirm secret availability without displaying values
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in VERCEL_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
+            value="${!name:-}"
+            if [[ -z "$value" ]]; then
+              echo "::error::GitHub Actions secret ${name} is missing or empty."
+              exit 1
+            fi
+            echo "${name}: present"
+          done
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Authenticate to Vercel and pull Mainnet Production environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          vercel whoami --token="$VERCEL_TOKEN" >/dev/null
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Verify expected Vercel Production secret names are configured (values intentionally redacted)
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=".vercel/.env.production.local"
+          test -s "$file"
+          for name in PI_APP_SESSION_SECRET PI_APP_VALIDATION_KEY SUPABASE_SECRET_KEY GEMINI_API_KEY PINETWORK_API_KEY; do
+            if ! awk -F= -v key="$name" '$1 == key && length(substr($0, index($0, "=") + 1)) > 0 { found=1 } END { exit !found }' "$file"; then
+              echo "::error::Vercel Production environment is missing or blank for ${name}."
+              exit 1
+            fi
+            echo "${name}: present in Vercel Production configuration; CLI redacts value"
+          done
+
+      - name: Smoke-test public production routes without Vercel authentication bypass
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://foresight-paths-mainnet.vercel.app"
+          check_route() {
+            local path="$1"
+            local expected="$2"
+            local safe
+            safe="$(printf '%s' "$path" | sed 's/[^A-Za-z0-9]/_/g')"
+            local output="$RUNNER_TEMP/response-${safe}"
+            local code
+            code="$(curl --silent --show-error --location --retry 4 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 12 --max-time 35 \
+              -H 'Cache-Control: no-cache' \
+              -o "$output" -w '%{http_code}' "${base}${path}")"
+            if [[ "$code" != "$expected" ]]; then
+              echo "::error::Public route ${path} returned HTTP ${code}; expected ${expected}."
+              head -c 500 "$output" >&2 || true
+              exit 1
+            fi
+            echo "${path}: HTTP ${code}" >&2
+            printf '%s' "$output"
+          }
+
+          home_file="$(check_route "/" 200)"
+          grep -qi "Foresight Paths" "$home_file"
+          privacy_file="$(check_route "/privacy" 200)"
+          health_file="$(check_route "/api/health" 200)"
+          news_file="$(check_route "/api/news" 200)"
+          overview_file="$(check_route "/api/intelligence/overview" 200)"
+          global_file="$(check_route "/api/global-sense" 200)"
+          validation_file="$(check_route "/validation-key.txt" 200)"
+          test -s "$validation_file"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const path = process.env.RUNNER_TEMP + '/response-_api_health';
+          const raw = fs.readFileSync(path, 'utf8');
+          const health = JSON.parse(raw);
+          if (health.status !== 'operational_with_restricted_features' ||
+              health.services?.application !== 'ok') {
+            throw new Error('Public production health payload is not operational.');
+          }
+          console.log('Public health payload: operational');
+          NODE
+
+          pi_file="$(check_route "/api/pi/verify" 200)"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const path = process.env.RUNNER_TEMP + '/response-_api_pi_verify';
+          const pi = JSON.parse(fs.readFileSync(path, 'utf8'));
+          if (pi.identityReady !== true || pi.status !== 'configured') {
+            throw new Error('Public Pi identity readiness is not configured.');
+          }
+          console.log('Public Pi identity readiness: configured');
+          NODE
+
+          echo 'Public app route and Pi domain validation smoke tests completed.'
+
+      - name: Remove pulled production secrets
+        if: always()
+        run: rm -f .vercel/.env.production.local .vercel/.env*.local

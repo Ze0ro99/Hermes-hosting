@@ -1,0 +1,94 @@
+name: Portal branch export to Mainnet app
+
+on:
+  push:
+    branches:
+      - 'portal/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: portal-export-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Initialize native SHA-256 checkout and fetch exact portal branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          REF="${GITHUB_REF#refs/heads/}"
+          git fetch --no-tags --depth=1 origin "refs/heads/${REF}"
+          ACTUAL_SHA="$(git rev-parse FETCH_HEAD)"
+          if [[ "${ACTUAL_SHA}" != "${GITHUB_SHA}" ]]; then
+            echo "::error::Portal branch changed during checkout; expected ${GITHUB_SHA}, received ${ACTUAL_SHA}."
+            exit 1
+          fi
+          git checkout --detach FETCH_HEAD
+
+      - name: Validate portal ownership and path isolation
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF_NAME}"
+          git fetch --no-tags origin main
+          mapfile -t changed_paths < <(git diff --name-only "origin/main HEAD")
+          if [[ "${#changed_paths[@]}" -eq 0 ]]; then
+            echo "::error::No portal module changes exist to export."
+            exit 1
+          fi
+          node scripts/portal-workstream.mjs validate "${branch}" "${changed_paths[@]}" > "${RUNNER_TEMP}/portal-validation.json"
+          portal="$(node scripts/portal-workstream.mjs describe "${branch}")"
+          portal_name="$(jq -er '.name' <<< "${portal}")"
+          portal_id="$(jq -er '.id' <<< "${portal}")"
+          echo "name=${portal_name}" >> "${GITHUB_OUTPUT}"
+          echo "id=${portal_id}" >> "${GITHUB_OUTPUT}"
+          echo "Validated ${portal_id}: ${#changed_paths[@]} changed paths are isolated to its module and tests."
+
+      - name: Create or reopen the Mainnet integration pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          PORTAL_NAME: ${{ steps.scope.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          history="$(gh pr list --repo "${GITHUB_REPOSITORY}" --base main --head "${GITHUB_REPOSITORY_OWNER}:${BRANCH}" --state all --limit 5 --json number,state,mergedAt)"
+          number="$(jq -r '[.[] | select(.state == "OPEN")][0].number // empty' <<< "${history}")"
+          if [[ -z "${number}" ]]; then
+            closed_unmerged="$(jq -r '[.[] | select(.state == "CLOSED" and .mergedAt == null)][0].number // empty' <<< "${history}")"
+            if [[ -n "${closed_unmerged}" ]]; then
+              gh pr reopen "${closed_unmerged}" --repo "${GITHUB_REPOSITORY}"
+              number="${closed_unmerged}"
+            else
+              body_file="${RUNNER_TEMP}/portal-export-pr.md"
+              node scripts/portal-workstream.mjs body "${BRANCH}" > "${body_file}"
+              gh pr create --draft --repo "${GITHUB_REPOSITORY}" --base main --head "${BRANCH}" \
+                --title "feat(portal): ${PORTAL_NAME} workstream export" --body-file "${body_file}"
+              number="$(gh pr view --repo "${GITHUB_REPOSITORY}" "${BRANCH}" --json number --jq '.number')"
+            fi
+          fi
+          echo "number=${number}" >> "${GITHUB_OUTPUT}"
+          echo "PR #${number} tracks ${BRANCH} → main; automatic merge is disabled."
+
+      - name: Request an isolated Preview for the exact exported head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh workflow run cloudflare-preview.yml --repo "${GITHUB_REPOSITORY}" --ref main \
+            --field pr_number="${PR_NUMBER}" --field head_sha="${HEAD_SHA}"
+          echo "Dispatched Cloudflare Preview for PR #${PR_NUMBER} at ${HEAD_SHA}."

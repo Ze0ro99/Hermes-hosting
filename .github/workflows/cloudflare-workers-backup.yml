@@ -1,0 +1,346 @@
+name: Cloudflare Workers Mainnet Backup Deploy
+
+on:
+  workflow_run:
+    workflows:
+      - Foresight Paths Mainnet CI (bounded GDELT budget)
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: foresight-mainnet-cloudflare-backup
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Try the isolated backup after successful Mainnet CI. Credential and runtime-secret checks run before any Cloudflare write.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && !startsWith(github.event.workflow_run.head_commit.message, 'feat(portal') && !startsWith(github.event.workflow_run.head_commit.message, 'docs'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERCEL_ORG_ID: team_F1QAXWYDoABSfuGxahv9FQOW
+      VERCEL_PROJECT_ID: prj_xgur8P6JD4PXgIpUO7BN8wlC5fd3
+
+    steps:
+      - name: Verify successful Mainnet CI before enabling backup deployment
+        id: upstream
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          UPSTREAM_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_run" ]]; then
+            if [[ "${UPSTREAM_CONCLUSION}" != "success" || "${UPSTREAM_BRANCH}" != "main" || "${UPSTREAM_EVENT}" != "push" ]]; then
+              echo "::notice::Skipping Cloudflare backup: upstream Mainnet CI did not succeed on a main push."
+              echo "ready=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          else
+            if [[ "${GITHUB_REF_NAME}" != "main" ]]; then
+              echo "::error::Manual Cloudflare backup promotion is allowed only from main."
+              exit 1
+            fi
+            response="$(curl --fail --silent --show-error \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&head_sha=${GITHUB_SHA}&event=push&per_page=100")"
+            ci_conclusion="$(jq -r --arg sha "${GITHUB_SHA}" \
+              '[.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")] | sort_by(.created_at) | last | .conclusion // empty' \
+              <<< "${response}")"
+            if [[ "${ci_conclusion}" != "success" ]]; then
+              echo "::error::Manual backup promotion blocked: exact main SHA has no successful Mainnet CI run."
+              exit 1
+            fi
+          fi
+          echo "ready=true" >> "${GITHUB_OUTPUT}"
+      - name: Check Cloudflare and Vercel credentials
+        if: steps.upstream.outputs.ready == 'true'
+        id: credentials
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN VERCEL_TOKEN; do
+            value="${!name:-}"
+            if [[ -z "${value}" ]]; then
+              echo "::error::Required GitHub Actions secret ${name} is missing or empty."
+              exit 1
+            fi
+            echo "${name}: present"
+          done
+          echo "ready=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Resolve exact Mainnet source SHA
+        id: target
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        env:
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_run" ]]; then
+            TARGET_SHA="${WORKFLOW_RUN_SHA}"
+          else
+            TARGET_SHA="${GITHUB_SHA}"
+          fi
+          if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Expected a 64-character SHA-256 commit identifier."
+            exit 1
+          fi
+          echo "sha=${TARGET_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download exact Mainnet source archive (SHA-256 repository safe)
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/mainnet-source.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${TARGET_SHA}" \
+            --output "${archive}"
+          tar -xzf "${archive}" --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test -f package-lock.json
+          test -f wrangler.mainnet-backup.jsonc
+          test -f scripts/sync-vercel-secrets-to-cloudflare.sh
+
+      - name: Set up Node.js 24
+        if: steps.credentials.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Refresh lockfile for security overrides
+        if: steps.credentials.outputs.ready == 'true'
+        run: npm install --package-lock-only --no-audit --no-fund
+
+      - name: Install locked application dependencies
+        if: steps.credentials.outputs.ready == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Install pinned Cloudflare tools and Vercel CLI
+        if: steps.credentials.outputs.ready == 'true'
+        run: npm install --no-save --no-audit --no-fund @opennextjs/cloudflare@1.20.19 wrangler@4.172.1 vercel@latest
+
+      - name: Authenticate to Vercel and pull Mainnet Production environment
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx vercel whoami --token="${VERCEL_TOKEN}" >/dev/null
+          npx vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
+          test -s .vercel/.env.production.local
+
+      - name: Detect whether the backup Worker already exists
+        id: worker_state
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          code="$(curl --silent --show-error --location \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -o "$RUNNER_TEMP/cloudflare-worker-check.json" \
+            -w '%{http_code}' \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/foresight-paths-mainnet-backup")"
+          case "$code" in
+            200)
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "Existing backup Worker detected; use isolated candidate upload."
+              ;;
+            404)
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              echo "No backup Worker exists yet; use the one-time initial deployment path."
+              ;;
+            *)
+              echo "::error::Cloudflare Worker discovery returned HTTP ${code}. Refusing to guess whether this is a first deployment."
+              exit 1
+              ;;
+          esac
+
+      - name: Discover existing Worker secret names without reading values
+        id: worker_session_secret
+        if: steps.credentials.outputs.ready == 'true' && steps.worker_state.outputs.exists == 'true'
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          secret_names="$RUNNER_TEMP/cloudflare-worker-secret-names.json"
+          npx wrangler secret list --config wrangler.mainnet-backup.jsonc --name foresight-paths-mainnet-backup --format json > "$secret_names"
+          jq -e 'type == "array" and all(.[]; (.name | type) == "string")' "$secret_names" >/dev/null
+          if jq -e 'any(.[]; .name == "PI_APP_SESSION_SECRET")' "$secret_names" >/dev/null; then
+            echo "session_secret_exists=true" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare reports an existing Worker session secret; its value remains unread and untouched."
+          else
+            echo "session_secret_exists=false" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare reports no Worker session secret; the packaging step will create an isolated one."
+          fi
+          rm -f "$secret_names"
+
+      - name: Package Mainnet secrets directly from Vercel Production (no duplicate required)
+        id: package_secrets
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CLOUDFLARE_WORKER_EXISTS: ${{ steps.worker_state.outputs.exists }}
+          CLOUDFLARE_SESSION_SECRET_EXISTS: ${{ steps.worker_session_secret.outputs.session_secret_exists }}
+          # GitHub values are optional fallbacks; Vercel Production injection is preferred.
+          GH_FALLBACK_PI_APP_VALIDATION_KEY: ${{ secrets.PI_APP_VALIDATION_KEY }}
+          GH_FALLBACK_SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GH_FALLBACK_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GH_FALLBACK_PINETWORK_API_KEY: ${{ secrets.PINETWORK_API_KEY }}
+          GH_FALLBACK_PI_APP_WALLET_ADDRESS: ${{ vars.PI_APP_WALLET_ADDRESS }}
+          GH_FALLBACK_PI_MAINNET_PAYMENTS_ENABLED: ${{ vars.PI_MAINNET_PAYMENTS_ENABLED }}
+        run: |
+          set -euo pipefail
+          # Vercel Production secrets are write-only in env pull. env run passes
+          # supported values only to this process. The backup Worker owns a
+          # separate host-only session key generated once at bootstrap.
+          npx vercel env run --environment=production -- bash scripts/sync-vercel-secrets-to-cloudflare.sh
+
+      - name: Export non-secret Wrangler vars for Next.js build
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -r '.vars | to_entries[] | [.key, .value] | @tsv' wrangler.mainnet-backup.jsonc |
+            while IFS=$'\t' read -r key value; do
+              printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
+            done
+
+      - name: Build and validate OpenNext Worker output
+        if: steps.credentials.outputs.ready == 'true'
+        run: npx opennextjs-cloudflare build --config wrangler.mainnet-backup.jsonc
+
+      - name: Validate built Wrangler Worker configuration
+        if: steps.credentials.outputs.ready == 'true'
+        run: npx wrangler deploy --config wrangler.mainnet-backup.jsonc --dry-run --outdir "$RUNNER_TEMP/wrangler-dry-run"
+
+      # Initial deploy only creates the separate backup hostname. The Pi Developer
+      # Portal stays on the currently approved Vercel URL until owner-approved migration.
+      - name: Bootstrap the first Cloudflare Worker deployment
+        if: steps.credentials.outputs.ready == 'true' && steps.worker_state.outputs.exists == 'false'
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RUNTIME_SECRETS_FILE: ${{ steps.package_secrets.outputs.file }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --config wrangler.mainnet-backup.jsonc  --secrets-file "${RUNTIME_SECRETS_FILE}" \
+            --message "Initial Mainnet backup Worker bootstrap SHA-256 ${TARGET_SHA}"
+
+      - name: Upload isolated candidate Worker version
+        id: upload
+        if: steps.credentials.outputs.ready == 'true' && steps.worker_state.outputs.exists == 'true'
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-upload-output.jsonl
+          RUNTIME_SECRETS_FILE: ${{ steps.package_secrets.outputs.file }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          rm -f "$WRANGLER_OUTPUT_FILE_PATH"
+          npx wrangler versions upload --config wrangler.mainnet-backup.jsonc \
+            --secrets-file "${RUNTIME_SECRETS_FILE}" \
+            --preview-alias candidate \
+            --message "Candidate Mainnet build ${TARGET_SHA}"
+          test -s "$WRANGLER_OUTPUT_FILE_PATH"
+          VERSION_ID="$(jq -sr '[.[] | select(.type == "version-upload")][-1].version_id // empty' "$WRANGLER_OUTPUT_FILE_PATH")"
+          if [[ ! "${VERSION_ID}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::Wrangler did not return a valid uploaded version ID. Production traffic remains unchanged."
+            exit 1
+          fi
+          echo "version_id=${VERSION_ID}" >> "$GITHUB_OUTPUT"
+          echo "candidate_url=https://candidate-foresight-paths-mainnet-backup.kamelkadah910.workers.dev" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test isolated Worker candidate before production promotion
+        if: steps.credentials.outputs.ready == 'true' && steps.worker_state.outputs.exists == 'true'
+        shell: bash
+        env:
+          WORKER_URL: ${{ steps.upload.outputs.candidate_url }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 12 --max-time 35 "${WORKER_URL}/" --output "$RUNNER_TEMP/candidate-home.html"
+          grep -qi "Foresight Paths" "$RUNNER_TEMP/candidate-home.html"
+
+          for route in /privacy /api/health /api/pi/verify /validation-key.txt; do
+            code="$(curl --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 3 \
+              --connect-timeout 12 --max-time 35 -o "$RUNNER_TEMP/candidate-response" \
+              -w '%{http_code}' "${WORKER_URL}${route}")"
+            if [[ "$code" != "200" ]]; then
+              echo "::error::Candidate smoke test failed for ${route}: HTTP ${code}. Production traffic remains unchanged."
+              exit 1
+            fi
+          done
+
+      - name: Promote the exact smoke-tested Worker version to production
+        if: steps.credentials.outputs.ready == 'true' && steps.worker_state.outputs.exists == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERSION_ID: ${{ steps.upload.outputs.version_id }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          npx wrangler versions deploy --config wrangler.mainnet-backup.jsonc "${VERSION_ID}@100%" --yes \
+            --message "Promote smoke-tested Mainnet SHA-256 commit ${TARGET_SHA}"
+
+      - name: Smoke-test stable Cloudflare Worker after bootstrap or promotion
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        env:
+          WORKER_URL: https://foresight-paths-mainnet-backup.kamelkadah910.workers.dev
+        run: |
+          set -euo pipefail
+          for route in / /privacy /api/health /api/pi/verify /validation-key.txt; do
+            code="$(curl --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 3 \
+              --connect-timeout 12 --max-time 35 -o "$RUNNER_TEMP/production-response" \
+              -w '%{http_code}' "${WORKER_URL}${route}")"
+            if [[ "$code" != "200" ]]; then
+              echo "::error::Cloudflare production smoke test failed for ${route}: HTTP ${code}."
+              exit 1
+            fi
+          done
+          echo "Cloudflare backup Worker production routes passed."
+
+      - name: Remove pulled Vercel secrets, packaged credentials and temporary source
+        if: always()
+        shell: bash
+        run: |
+          rm -f .vercel/.env.production.local .vercel/.env*.local \
+            "$RUNNER_TEMP/foresight-paths-runtime-secrets.json" \
+            "$RUNNER_TEMP/foresight-paths-runtime-secrets.json.tmp" \
+            "$RUNNER_TEMP/wrangler-upload-output.jsonl" \
+            "$RUNNER_TEMP/cloudflare-worker-check.json" \
+            "$RUNNER_TEMP/cloudflare-worker-secret-names.json" \
+            "$RUNNER_TEMP/mainnet-source.tar.gz"

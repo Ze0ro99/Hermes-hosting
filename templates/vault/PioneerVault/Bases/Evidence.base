@@ -1,0 +1,12 @@
+filters:
+  and:
+    - file.inFolder("Evidence")
+views:
+  - type: table
+    name: "Evidence register"
+    limit: 100
+    order:
+      - file.name
+      - note.observed_at
+      - note.classification
+      - note.source_url

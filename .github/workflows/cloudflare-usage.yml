@@ -1,0 +1,36 @@
+name: Cloudflare Workers Daily Free Quota
+
+on:
+  schedule:
+    - cron: "15 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-workers-daily-quota
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch the exact selected SHA-256 branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          REF="${GITHUB_REF_NAME}"
+          git fetch --no-tags --depth=1 origin "refs/heads/${REF}"
+          git checkout --detach FETCH_HEAD
+          test -s scripts/report-cloudflare-worker-usage.sh
+
+      - name: Query account-wide daily usage
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bash scripts/report-cloudflare-worker-usage.sh

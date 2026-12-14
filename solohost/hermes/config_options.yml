@@ -1,0 +1,134 @@
+title: Foresight Paths Hermes Agent
+eyebrow: SoloHost App
+description: |
+  A local Hermes workspace for drafting AI agents, Soroban contract source, tests, and technical reports.
+  Your workspace stays in a named Docker volume on this device. The dashboard is bound to localhost and password-protected.
+  No Pi wallet seed, Pi Mainnet API key, or Supabase elevated key is requested.
+output_file: .env
+after_save: >
+  Saved. Install or redeploy the package in Pi Desktop to apply.
+  Local model mode requires Docker Model Runner to be enabled on this device.
+  Gemini mode uses your own Google AI Studio API key and may be limited by free-tier quotas.
+  Keep wallet, payment, and Supabase secrets out of this Hermes workspace.
+fixed_values:
+  - name: UID
+    detect: uid
+  - name: GID
+    detect: gid
+fields:
+  - name: HERMES_DASHBOARD_BASIC_AUTH_USERNAME
+    label: Dashboard username
+    type: text
+    required: true
+    default: admin
+    help: Local login username for the Hermes dashboard.
+
+  - name: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD
+    label: Dashboard password
+    type: password
+    required: true
+    preserve_if_blank: true
+    help: Use a unique strong password. The dashboard is not exposed to the public internet.
+
+  - name: FORESIGHT_HERMES_API_URL
+    label: Foresight Hermes runtime endpoint
+    type: hidden
+    required: false
+    default: "https://zbnhrfndkonltgvwsiev.supabase.co/functions/v1/hermes-runtime"
+
+  - name: FORESIGHT_SUPABASE_PUBLISHABLE_KEY
+    label: Foresight Supabase publishable key
+    type: text
+    required: false
+    help: Public browser-safe sb_publishable_ key only. Never enter a Supabase secret or service_role key. Required only for device pairing.
+
+  - name: FORESIGHT_HERMES_PAIRING_CODE
+    label: One-time Hermes pairing code
+    type: password
+    required: false
+    preserve_if_blank: true
+    help: One-time 30-minute code created in the Premium-gated Foresight Workbench. Clear this value after pairing.
+
+  - name: HERMES_MODEL_PROVIDER
+    label: AI model provider
+    type: select
+    default: dmr
+    help: Local mode runs on this Pi Desktop device with no per-token API charge. Choose a model that fits available RAM/VRAM; larger models need more memory. Gemini uses your own API key.
+    options:
+      - value: dmr
+        label: Local model (Docker Model Runner)
+      - value: gemini
+        label: Google Gemini (AI Studio)
+      - value: custom
+        label: Custom OpenAI-compatible provider
+
+  - name: HERMES_DMR_MODEL
+    label: Local model identifier
+    type: select
+    required: true
+    default: "ai/smollm2"
+    visible_if:
+      field: HERMES_MODEL_PROVIDER
+      in: [dmr]
+    help: Smallest default for constrained devices. Select a stronger local model only if this device has enough memory.
+    options:
+      - value: "ai/smollm2"
+        label: "Small / low-resource — SmolLM2"
+      - value: "ai/llama3.2"
+        label: "General assistant — Llama 3.2"
+      - value: "ai/qwen3"
+        label: "Stronger reasoning — Qwen3"
+      - value: "ai/qwen3-coder"
+        label: "Coding — Qwen3 Coder"
+
+  - name: GEMINI_API_KEY
+    label: Google AI Studio API key
+    type: password
+    required: true
+    preserve_if_blank: true
+    help: Enter your own Gemini key here only if you select Gemini. It is not copied from Vercel.
+    visible_if:
+      field: HERMES_MODEL_PROVIDER
+      in: [gemini]
+
+  - name: GEMINI_MODEL
+    label: Gemini model
+    type: text
+    required: true
+    default: "gemini-3.8-flash"
+    help: Use a model ID available to your Google AI Studio key.
+    visible_if:
+      field: HERMES_MODEL_PROVIDER
+      in: [gemini]
+
+  - name: HERMES_CUSTOM_BASE_URL
+    label: Custom HTTPS endpoint
+    type: text
+    required: true
+    help: Full HTTPS base URL for an OpenAI-compatible chat-completions API.
+    visible_if:
+      field: HERMES_MODEL_PROVIDER
+      in: [custom]
+
+  - name: HERMES_CUSTOM_MODEL
+    label: Custom model identifier
+    type: text
+    required: true
+    help: Exact model identifier supported by your endpoint.
+    visible_if:
+      field: HERMES_MODEL_PROVIDER
+      in: [custom]
+
+  - name: HERMES_CUSTOM_API_KEY
+    label: Custom provider API key
+    type: password
+    required: true
+    preserve_if_blank: true
+    help: Server-side credential stored in this device's SoloHost install environment.
+    visible_if:
+      field: HERMES_MODEL_PROVIDER
+      in: [custom]
+
+  - name: FORESIGHT_MCP_URL
+    type: hidden
+    default: "https://foresight-paths-mainnet.vercel.app/api/mcp"

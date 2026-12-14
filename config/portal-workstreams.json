@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "sourceRepository": "Ze0ro99/Foresight-Paths-M",
+  "integrationTarget": "main",
+  "policy": {
+    "exportMechanism": "pull-request",
+    "autoMerge": false,
+    "productionDeploy": false,
+    "mainnetIsProduction": true,
+    "testnetIsolated": true,
+    "paymentAuthority": "central-platform",
+    "pfoPointsTransferable": false,
+    "extractionPreservesHistory": true
+  },
+  "portals": [
+    {
+      "id": "pfo-wallet",
+      "name": "PFO Wallet",
+      "branch": "portal/pfo-wallet",
+      "modulePath": "portals/pfo-wallet",
+      "testPath": "tests/portals/pfo-wallet",
+      "blueprint": "docs/portal-blueprints/pfo-wallet.md",
+      "sourcePaths": [
+        "components/WalletCenter.tsx",
+        "components/PiMicroEconomyPanel.tsx",
+        "app/api/pi/**"
+      ],
+      "scope": "Read-only wallet views, verified Pi receipt provenance and internal PFO/PFOs point accounting.",
+      "guardrails": [
+        "No seed phrases or private-key custody",
+        "No signing, A2U, transfers, settlement or token issuance",
+        "Existing Mainnet receipts and entitlements remain immutable"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "foresight-intelligence",
+      "name": "Foresight Intelligence",
+      "branch": "portal/foresight-intelligence",
+      "modulePath": "portals/foresight-intelligence",
+      "testPath": "tests/portals/foresight-intelligence",
+      "blueprint": "docs/portal-blueprints/foresight-intelligence.md",
+      "sourcePaths": [
+        "components/FullScreenMapCanvas.tsx",
+        "components/MapLibreCanvas.tsx",
+        "components/MarketIndicatorsPanel.tsx",
+        "app/api/global-sense/**",
+        "app/api/news/**",
+        "app/api/market-indicators/**"
+      ],
+      "scope": "Evidence-linked global map, source freshness, market indicators and explicitly uncalibrated scenario analysis.",
+      "guardrails": [
+        "Observed facts, hypotheses and forecasts stay distinct",
+        "No invented sentiment index or calibrated probabilities",
+        "Every signal retains source and observation time"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "foresight-link-sentinel",
+      "name": "Foresight Link Sentinel",
+      "branch": "portal/foresight-link-sentinel",
+      "modulePath": "portals/foresight-link-sentinel",
+      "testPath": "tests/portals/foresight-link-sentinel",
+      "blueprint": "docs/portal-blueprints/foresight-link-sentinel.md",
+      "sourcePaths": [
+        "components/LinkScannerPanel.tsx",
+        "app/api/links/analyze/**"
+      ],
+      "scope": "Passive, authorized URL/app inspection with evidence-based findings and safe remediation guidance.",
+      "guardrails": [
+        "Block private-network and metadata SSRF targets",
+        "No exploit execution or destructive scans",
+        "Treat website content as untrusted data"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "foresight-scenario-studio",
+      "name": "Foresight Scenario Studio",
+      "branch": "portal/foresight-scenario-studio",
+      "modulePath": "portals/foresight-scenario-studio",
+      "testPath": "tests/portals/foresight-scenario-studio",
+      "blueprint": "docs/portal-blueprints/foresight-scenario-studio.md",
+      "sourcePaths": [
+        "components/FilmScenarioView.tsx",
+        "components/ScenarioDetailDrawer.tsx",
+        "components/AgentContractStudioPortal.tsx",
+        "app/api/analyze-event/**"
+      ],
+      "scope": "Versioned ideas, source-linked assumptions, scenario comparison and draft-only no-code workflows.",
+      "guardrails": [
+        "No guaranteed predictions",
+        "Preserve evidence and model provenance",
+        "Agent and contract outputs remain drafts until human review"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "pi-neural-4d-observatory",
+      "name": "Pi Neural 4D Observatory",
+      "branch": "portal/pi-neural-4d-observatory",
+      "modulePath": "portals/pi-neural-4d-observatory",
+      "testPath": "tests/portals/pi-neural-4d-observatory",
+      "blueprint": "docs/portal-blueprints/pi-neural-4d-observatory.md",
+      "sourcePaths": [
+        "components/observatory/Neural4DEngine.tsx",
+        "components/observatory/PiTransactionFlowGraph.tsx",
+        "components/observatory/NeuralFilamentsCanvas.tsx",
+        "supabase/functions/pi-mainnet-indexer/**"
+      ],
+      "scope": "Pi Mainnet telemetry and provenance-aware 4D rendering with accessible 2D fallbacks.",
+      "guardrails": [
+        "Unknown provenance stays neutral",
+        "Heartbeat is not compute capacity",
+        "No identity inference from wallet addresses"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "pfo-agent-economy",
+      "name": "PFO Agent Economy",
+      "branch": "portal/pfo-agent-economy",
+      "modulePath": "portals/pfo-agent-economy",
+      "testPath": "tests/portals/pfo-agent-economy",
+      "blueprint": "docs/portal-blueprints/pfo-agent-economy.md",
+      "sourcePaths": [
+        "components/AgentCatalogPage.tsx",
+        "components/AgentMarketplacePanel.tsx",
+        "components/AgentContractStudioPortal.tsx",
+        "supabase/functions/agent-workbench/**"
+      ],
+      "scope": "Agent and contract catalog, creator metadata, reputation, sandbox and future Pi checkout contracts.",
+      "guardrails": [
+        "Draft listings are not represented as tested products",
+        "No marketplace payouts or PFO/PFOs settlement",
+        "No agent execution without explicit review and permission scope"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "foresight-cyber-defense",
+      "name": "Foresight Cyber Defense",
+      "branch": "portal/foresight-cyber-defense",
+      "modulePath": "portals/foresight-cyber-defense",
+      "testPath": "tests/portals/foresight-cyber-defense",
+      "blueprint": "docs/portal-blueprints/foresight-cyber-defense.md",
+      "sourcePaths": [
+        "components/CyberDefensePlaybooks.tsx",
+        "supabase/functions/cisa-kev-refresh/**"
+      ],
+      "scope": "Source-backed KEV monitoring, defensive playbooks, PQC readiness evidence and staged hosting designs.",
+      "guardrails": [
+        "No unsupported quantum-safe claims",
+        "No production contract deployment",
+        "Least privilege and tenant isolation are mandatory"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "hermes-hosting",
+      "name": "Hermes Hosting",
+      "branch": "portal/hermes-hosting",
+      "modulePath": "portals/hermes-hosting",
+      "testPath": "tests/portals/hermes-hosting",
+      "blueprint": "docs/portal-blueprints/hermes-hosting.md",
+      "sourcePaths": [
+        "solohost/hermes/**",
+        "supabase/functions/hermes-runtime/**"
+      ],
+      "scope": "User-controlled local Hermes setup, health, model fallback and agent permission controls.",
+      "guardrails": [
+        "No wallet seed or transaction signing",
+        "No new Windows account or global permission change",
+        "Secrets remain local or in an approved secret store"
+      ],
+      "sourceStatus": "existing"
+    },
+    {
+      "id": "foresight-community",
+      "name": "Foresight Community",
+      "branch": "portal/foresight-community",
+      "modulePath": "portals/foresight-community",
+      "testPath": "tests/portals/foresight-community",
+      "blueprint": "docs/portal-blueprints/foresight-community.md",
+      "sourcePaths": [],
+      "scope": "Community spaces, original-preserving translation, teams, moderation and transparent contribution snapshots.",
+      "guardrails": [
+        "No public chat before moderation and policy gates pass",
+        "Translation remains a separate optional product proposal",
+        "No private data in public rankings or revenue snapshots",
+        "Community chat and teams are planned work; do not claim they are live until moderation, privacy, translation and team-revenue controls are implemented and tested."
+      ],
+      "sourceStatus": "planned"
+    }
+  ]
+}
