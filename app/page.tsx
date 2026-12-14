@@ -1,5 +1,3 @@
-import ResearchWorkspace from '@/components/ResearchWorkspace';
-
-export default function HomePage() {
-  return <ResearchWorkspace />;
-}
+import {PORTAL} from "@/lib/portal-contract.mjs";
+const features=["Local installation and runtime health checks","Scoped workspace permissions and device pairing","Model/provider selection and fallback settings","Agent skill packs and audit trail","No wallet secrets, transaction signing or unrestricted system access"];
+export default function Home(){return <main className="page"><div className="top">FORESIGHT PATHS · PORTAL / {PORTAL.id.toUpperCase()}</div><section className="card"><p>INDEPENDENT PRODUCT WORKSPACE</p><h1>Hermes Hosting</h1><p>User-controlled local agent runtime and self-hosting controls</p><div className="grid">{features.map(item=><div className="item" key={item}>{item}</div>)}</div><p style={{marginTop:28}}>This is an isolated portal foundation. Capability claims require source evidence, authorization, network separation and passing acceptance checks.</p></section></main>}
