@@ -64,7 +64,7 @@ function Docker([string[]]$DockerArgs,[int]$timeout=20) {
   $p=$null
   try {
     $quoted=@()
-    foreach($a in $args){$v=([string]$a).Replace('"','\"');if($v -match '\s'){$v='"'+$v+'"'};$quoted+=$v}
+    foreach($a in $DockerArgs){$v=([string]$a).Replace('"','\"');if($v -match '\s'){$v='"'+$v+'"'};$quoted+=$v}
     $p=Start-Process -FilePath $cmd.Source -ArgumentList ($quoted -join " ") -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
     if(-not $p.WaitForExit($timeout*1000)){try{$p.Kill()}catch{};throw "Docker command timeout."}
     $stdout=if(Test-Path $out){Get-Content $out -Raw}else{""}
