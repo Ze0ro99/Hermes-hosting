@@ -135,11 +135,17 @@ function RestartHermesWebUi([string]$confirm) {
   return [pscustomobject]@{task="restart_hermes_webui";container=$matches[0].Names;image=$matches[0].Image;result=$result.Trim();status=$status.Trim()}
 }
 function AgentVersionStatus {
-  $response=Gh "GET" ("/repos/"+$Repo+"/contents/remote-agent/agent-version.json?ref=main")
+  $manifestRef="main"
+  try {
+    $response=Gh "GET" ("/repos/"+$Repo+"/contents/remote-agent/agent-version.json?ref=main")
+  } catch {
+    $manifestRef="feature/phone-controlled-home-agent"
+    $response=Gh "GET" ("/repos/"+$Repo+"/contents/remote-agent/agent-version.json?ref=feature/phone-controlled-home-agent")
+  }
   $bytes=[Convert]::FromBase64String(($response.content -replace "\s",""))
   $remote=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
   $local=Get-Content (Join-Path $Root "agent-version.json") -Raw|ConvertFrom-Json
-  return [pscustomobject]@{task="check_agent_update";local_version=$local.version;main_version=$remote.version;update_available=($remote.version -ne $local.version);policy="Review and install updates manually; no remote code is executed automatically."}
+  return [pscustomobject]@{task="check_agent_update";local_version=$local.version;remote_version=$remote.version;manifest_ref=$manifestRef;update_available=($remote.version -ne $local.version);policy="Review and install updates manually; no remote code is executed automatically."}
 }
 function RunTask([object]$p) {
   switch([string]$p.task){
