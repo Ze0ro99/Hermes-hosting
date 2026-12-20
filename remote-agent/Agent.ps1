@@ -195,7 +195,7 @@ function ProcessIssue([object]$issue,[object]$state,[object]$config) {
     CommentIssue $issue.number $comment
     CloseIssue $issue.number
   }catch{
-    try{CommentIssue $issue.number ("Task failed; no fallback was run. "+(Redact $_.Exception.Message))}catch{}
+    try{CommentIssue $issue.number ("Task failed; no fallback was run. "+(Redact $_.Exception.Message));CloseIssue $issue.number}catch{}
   }
   $state.daily_count=[int]$state.daily_count+1
   $state.processed += [string]$issue.id
@@ -213,7 +213,7 @@ function Poll {
     SaveState $state
   }
   $issues=Gh "GET" ("/repos/"+$Repo+"/issues?state=open&per_page=100&sort=created&direction=asc")
-  foreach($i in $issues){if(-not $i.pull_request -and $i.title -match "^\[REMOTE-OPS\]" -and $i.user.login -eq $Owner){ProcessIssue $i $state $config;break}}
+  foreach($i in $issues){if($i.pull_request -or $i.title -notmatch "^\[REMOTE-OPS\]" -or $i.user.login -ne $Owner){continue};if(@($state.processed|ForEach-Object{[string]$_}) -contains [string]$i.id){continue};ProcessIssue $i $state $config;break}
 }
 function StartAgent {
   $mutex=New-Object System.Threading.Mutex($false,"Local\ForesightHomeRemoteAgent")
