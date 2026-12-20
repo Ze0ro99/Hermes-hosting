@@ -40,7 +40,7 @@
 - hermes_audit: حالة Hermes وSoloHost واستهلاك CPU/الذاكرة وفحص loopback للمنافذ 18787 و18642 و48292.
 - pi_network_diagnostics: بيانات Pi Node ورمز الخروج وOOM وعدد إعادة التشغيل ووجهات mounts ووجود المسارات وسطور سجل منتقاة ومنقحة. لا يقرأ محتويات البيانات.
 - backup_inventory: أسماء وأحجام وتواريخ ملفات النسخ في Documents وDownloads وC:\ServerAutomation. لا يفتح المحتويات.
-- check_agent_update: مقارنة بيان الإصدار المحلي بالنسخة المنشورة على main؛ لا ينزّل أو يشغّل كودًا جديدًا.
+- check_agent_update: مقارنة بيان الإصدار المحلي ببيان main، أو فرع الإعداد إذا لم يُدمج بعد؛ لا ينزّل أو يشغّل كودًا جديدًا.
 - restart_hermes_webui: الحاوية المطابقة للصورة ghcr.io/nesquena/hermes-webui:0.52.458 فقط، وتتطلب التأكيد الحرفي RESTART_HERMES_WEBUI.
 
 ## محظورات دائمة
