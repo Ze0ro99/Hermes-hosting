@@ -51,7 +51,7 @@ function Gh([string]$method,[string]$path,[object]$body=$null) {
     throw (Redact $_.Exception.Message)
   }
 }
-function Docker([string[]]$args,[int]$timeout=20) {
+function Docker([string[]]$DockerArgs,[int]$timeout=20) {
   if($env:DOCKER_HOST){throw "DOCKER_HOST is set; remote Docker endpoint refused."}
   $cmd=Get-Command docker -ErrorAction SilentlyContinue
   if(-not $cmd){throw "Docker CLI missing."}
@@ -134,12 +134,20 @@ function RestartHermesWebUi([string]$confirm) {
   $status=Docker @("ps","--filter",("id="+$id),"--format","{{.Names}}|{{.Status}}|{{.Ports}}") 10
   return [pscustomobject]@{task="restart_hermes_webui";container=$matches[0].Names;image=$matches[0].Image;result=$result.Trim();status=$status.Trim()}
 }
+function AgentVersionStatus {
+  $response=Gh "GET" ("/repos/"+$Repo+"/contents/remote-agent/agent-version.json?ref=main")
+  $bytes=[Convert]::FromBase64String(($response.content -replace "\s",""))
+  $remote=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
+  $local=Get-Content (Join-Path $Root "agent-version.json") -Raw|ConvertFrom-Json
+  return [pscustomobject]@{task="check_agent_update";local_version=$local.version;main_version=$remote.version;update_available=($remote.version -ne $local.version);policy="Review and install updates manually; no remote code is executed automatically."}
+}
 function RunTask([object]$p) {
   switch([string]$p.task){
     "host_audit"{return HostAudit}
     "hermes_audit"{return HermesAudit}
     "pi_network_diagnostics"{return PiDiagnostics}
     "backup_inventory"{return BackupInventory}
+    "check_agent_update"{return AgentVersionStatus}
     "restart_hermes_webui"{return RestartHermesWebUi ([string]$p.confirm)}
     "restart_pi_network"{throw "Permanently blocked: Pi Network and Stellar cannot be remotely restarted."}
     "docker_compose_up"{throw "Permanently blocked."}
