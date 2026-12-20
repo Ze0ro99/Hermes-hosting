@@ -27,6 +27,13 @@ if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'Docker Engine did not respon
 $agentSource = Join-Path $PSScriptRoot 'Agent.ps1'
 $manifestSource = Join-Path $PSScriptRoot 'agent-version.json'
 if (-not (Test-Path $agentSource) -or -not (Test-Path $manifestSource)) { throw 'Agent package files are missing.' }
+$parseTokens = $null
+$parseErrors = $null
+[System.Management.Automation.Language.Parser]::ParseFile($agentSource,[ref]$parseTokens,[ref]$parseErrors) | Out-Null
+if ($parseErrors.Count -gt 0) {
+    $parseErrors | ForEach-Object { Write-Host $_.Message -ForegroundColor Red }
+    throw 'Agent.ps1 failed Windows PowerShell syntax validation; nothing was installed.'
+}
 
 Write-Host 'Foresight Home Remote Agent' -ForegroundColor Cyan
 Write-Host 'Create a GitHub fine-grained token restricted to Ze0ro99/Hermes-hosting only:'
