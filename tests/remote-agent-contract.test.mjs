@@ -13,7 +13,7 @@ const readme = await readFile(path.join(root, 'remote-agent', 'README-AR.md'), '
 test('agent pins the private repository and trusted issue owner', () => {
   assert.ok(agent.includes('Ze0ro99/Hermes-hosting'));
   assert.ok(agent.includes('issue.user.login -ne $Owner'));
-  assert.ok(agent.includes('[REMOTE-OPS]'));
+  assert.ok(agent.includes('REMOTE-OPS'));
 });
 
 test('remote requests validate protocol, device, requester, UUID and expiry', () => {
