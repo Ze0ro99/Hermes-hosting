@@ -61,16 +61,16 @@ test('installer uses DPAPI and a limited interactive scheduled task', () => {
 });
 
 test('agent enforces hourly and daily limits and reviewed-only updates', () => {
-  assert.ok(agent.includes('DailyTaskLimit = 20'));
+  assert.ok(agent.includes('daily_count -ge 20'));
   assert.ok(agent.includes('Start-Sleep -Seconds 60'));
   assert.equal(manifest.daily_task_limit, 20);
   assert.equal(manifest.poll_interval_seconds, 60);
   assert.equal(manifest.update_policy, 'reviewed-pr-only');
-  assert.ok(readme.includes('لا يستبدل نفسه تلقائيًا'));
+  assert.ok(readme.includes('لا يحدّث نفسه تلقائيًا'));
 });
 
 test('backup inventory reports metadata without opening backup contents', () => {
   assert.ok(agent.includes('backup_inventory'));
   assert.ok(agent.includes('LastWriteTimeUtc'));
-  assert.ok(agent.includes('file contents were not opened'));
+  assert.ok(agent.includes('contents were not opened.'));
 });
