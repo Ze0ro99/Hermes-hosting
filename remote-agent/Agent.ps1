@@ -80,16 +80,16 @@ function DockerJson {
   return ,$items
 }
 function HostAudit {
-  $v=Docker @("version","--format","{{.Client.Version}}|{{.Server.Version}}") 15
-  $info=$null;$disk=$null
-  try{$info=Docker @("info","--format","{{.ServerVersion}}|{{.Name}}|{{.NCPU}}|{{.MemTotal}}") 20}catch{$info=Redact $_.Exception.Message}
-  try{$disk=Docker @("system","df") 25}catch{$disk=Redact $_.Exception.Message}
-  $containers=DockerJson (Docker @("ps","--all","--format","{{json .}}") 20)
-  $containers=@($containers|Where-Object{$_.Names -match "(?i)hermes|foresight|pi-node|solohost|testnet2" -or $_.Image -match "(?i)hermes|foresight|pi-node|solohost"}|ForEach-Object{[pscustomobject]@{name=$_.Names;image=$_.Image;status=$_.Status;ports=$_.Ports}})
-  $stats=DockerJson (Docker @("stats","--no-stream","--format","{{json .}}") 20)
-  $stats=@($stats|Where-Object{$_.Name -match "(?i)hermes|foresight|pi-node|solohost|testnet2"}|ForEach-Object{[pscustomobject]@{name=$_.Name;cpu=$_.CPUPerc;memory=$_.MemUsage;memory_percent=$_.MemPerc}})
+  $versions=$null;$context=$null;$info=$null;$disk=$null;$containers=@();$stats=@()
+  $errors=@()
+  try{$versions=(Docker @('version','--format','{{.Client.Version}}|{{.Server.Version}}') 15).Trim()}catch{$errors += 'docker version: '+(Redact $_.Exception.Message)}
+  try{$context=(Docker @('context','show') 10).Trim()}catch{$errors += 'docker context: '+(Redact $_.Exception.Message)}
+  try{$info=(Docker @('info','--format','{{.ServerVersion}}|{{.Name}}|{{.NCPU}}|{{.MemTotal}}') 20).Trim()}catch{$info=Redact $_.Exception.Message;$errors += 'docker info: '+$info}
+  try{$disk=(Docker @('system','df') 25).Trim()}catch{$disk=Redact $_.Exception.Message;$errors += 'docker system df: '+$disk}
+  try{$raw=DockerJson (Docker @('ps','--all','--format','{{json .}}') 20);$containers=@($raw|Where-Object{$_.Names -match '(?i)hermes|foresight|pi-node|solohost|testnet2' -or $_.Image -match '(?i)hermes|foresight|pi-node|solohost'}|ForEach-Object{[pscustomobject]@{name=$_.Names;image=$_.Image;status=$_.Status;ports=$_.Ports}})}catch{$errors += 'docker ps: '+(Redact $_.Exception.Message)}
+  try{$rawStats=DockerJson (Docker @('stats','--no-stream','--format','{{json .}}') 20);$stats=@($rawStats|Where-Object{$_.Name -match '(?i)hermes|foresight|pi-node|solohost|testnet2'}|ForEach-Object{[pscustomobject]@{name=$_.Name;cpu=$_.CPUPerc;memory=$_.MemUsage;memory_percent=$_.MemPerc}})}catch{$errors += 'docker stats: '+(Redact $_.Exception.Message)}
   $drive=Get-PSDrive -Name C -PSProvider FileSystem -ErrorAction SilentlyContinue
-  return [pscustomobject]@{task="host_audit";observed_at_utc=(Get-Date).ToUniversalTime().ToString("o");context=(Docker @("context","show") 10).Trim();versions=$v.Trim();engine_info=$info;containers=$containers;resource_usage=$stats;docker_system_df=$disk;windows_c_drive=if($drive){[pscustomobject]@{free_gb=[math]::Round($drive.Free/1GB,2);used_gb=[math]::Round($drive.Used/1GB,2)}}else{$null}}
+  return [pscustomobject]@{task='host_audit';observed_at_utc=(Get-Date).ToUniversalTime().ToString('o');context=$context;versions=$versions;engine_info=$info;containers=$containers;resource_usage=$stats;docker_system_df=$disk;windows_c_drive=if($drive){[pscustomobject]@{free_gb=[math]::Round($drive.Free/1GB,2);used_gb=[math]::Round($drive.Used/1GB,2)}}else{$null};partial=$errors.Count -gt 0;errors=$errors}
 }
 function HermesAudit {
   $containers=DockerJson (Docker @("ps","--all","--format","{{json .}}") 20)
