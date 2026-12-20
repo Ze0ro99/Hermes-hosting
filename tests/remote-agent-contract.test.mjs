@@ -71,8 +71,12 @@ test('installer authenticates its expected Git blob ID and pins all package payl
   assert.ok(source.includes('Get-GitBlobSha256'));
   assert.ok(source.includes('96a2a0615bfb82d51d990af506d539570ecf5c3d30ec21417ee5c5ab9f7a51da'));
   assert.ok(source.includes('48e92c524df035d6d550c4d4a1528f67a80d04d1c3c21a627187b73ad06a6465'));
-  assert.ok(source.includes('137f1a514730c88891e77c69fc3804339a4e22b4c7c7ddcd2835a436334ef413'));
+  assert.ok(source.includes('d64d865f4691094dcffdef9cd6c85fc5b50f8953b0443fa3f66dc63e79bbdfeb'));
   assert.ok(source.includes('remote-agent-contract.test.mjs'));
+  const selfCheck = source.indexOf('$actualInstallerBlob =');
+  const uninstall = source.indexOf('if ($Uninstall)');
+  assert.ok(selfCheck >= 0 && selfCheck < uninstall,
+    'installer self-integrity must be checked before uninstall or install actions');
   const check = source.indexOf("Assert-PackageFile -Path $agentSource");
   const docker = source.indexOf("Get-Command docker");
   const token = source.indexOf("Read-Host 'GitHub token (hidden input)'");
@@ -109,7 +113,7 @@ test('backup inventory reports metadata without opening backup contents', () => 
 test('packaged files match their pinned Git blob SHA-256 identifiers', () => {
   assert.equal(gitBlobSha256(agent), '96a2a0615bfb82d51d990af506d539570ecf5c3d30ec21417ee5c5ab9f7a51da');
   assert.equal(gitBlobSha256(Buffer.from(manifestText, 'utf8')), '48e92c524df035d6d550c4d4a1528f67a80d04d1c3c21a627187b73ad06a6465');
-  assert.equal(gitBlobSha256(Buffer.from(readme, 'utf8')), '137f1a514730c88891e77c69fc3804339a4e22b4c7c7ddcd2835a436334ef413');
+  assert.equal(gitBlobSha256(Buffer.from(readme, 'utf8')), 'd64d865f4691094dcffdef9cd6c85fc5b50f8953b0443fa3f66dc63e79bbdfeb');
   assert.equal(manifest.version, '0.1.1');
   assert.ok(readme.includes('تنبيه سلامة الحزمة'));
   assert.ok(readme.includes('تم التحقق من ملف المثبّت.'));

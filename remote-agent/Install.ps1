@@ -42,6 +42,15 @@ function Assert-PackageFile {
     }
 }
 
+if ([string]::IsNullOrWhiteSpace($ExpectedInstallerBlobSha256) -or
+    $ExpectedInstallerBlobSha256 -notmatch '^[a-fA-F0-9]{64}$') {
+    throw 'Before running the installer, independently verify its Git blob SHA-256 and pass it with -ExpectedInstallerBlobSha256.'
+}
+$actualInstallerBlob = Get-GitBlobSha256 -Path $PSCommandPath
+if ($actualInstallerBlob -ne $ExpectedInstallerBlobSha256.ToLowerInvariant()) {
+    throw 'Installer integrity failure: Install.ps1 does not match the independently approved Git blob SHA-256.'
+}
+
 if ($Uninstall) {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     if ($task) {
@@ -50,15 +59,6 @@ if ($Uninstall) {
     }
     Write-Host "Scheduled task removed. Encrypted credentials and state remain in $InstallDir."
     exit 0
-}
-
-if ([string]::IsNullOrWhiteSpace($ExpectedInstallerBlobSha256) -or
-    $ExpectedInstallerBlobSha256 -notmatch '^[a-fA-F0-9]{64}$') {
-    throw 'Before running the installer, independently verify its Git blob SHA-256 and pass it with -ExpectedInstallerBlobSha256.'
-}
-$actualInstallerBlob = Get-GitBlobSha256 -Path $PSCommandPath
-if ($actualInstallerBlob -ne $ExpectedInstallerBlobSha256.ToLowerInvariant()) {
-    throw 'Installer integrity failure: Install.ps1 does not match the independently approved Git blob SHA-256.'
 }
 
 # These expected object IDs are pinned in the reviewed installer. Checks run before
@@ -70,8 +70,8 @@ $testsSource = Join-Path (Split-Path -Parent $PSScriptRoot) 'tests\remote-agent-
 
 Assert-PackageFile -Path $agentSource -ExpectedBlobSha256 '96a2a0615bfb82d51d990af506d539570ecf5c3d30ec21417ee5c5ab9f7a51da' -Label 'Agent.ps1'
 Assert-PackageFile -Path $manifestSource -ExpectedBlobSha256 '48e92c524df035d6d550c4d4a1528f67a80d04d1c3c21a627187b73ad06a6465' -Label 'agent-version.json'
-Assert-PackageFile -Path $readmeSource -ExpectedBlobSha256 '137f1a514730c88891e77c69fc3804339a4e22b4c7c7ddcd2835a436334ef413' -Label 'README-AR.md'
-Assert-PackageFile -Path $testsSource -ExpectedBlobSha256 '176f6392d0081f2078d8b1d7474eee513e5bdcf0af3f341a9d2131975cd41272' -Label 'tests/remote-agent-contract.test.mjs'
+Assert-PackageFile -Path $readmeSource -ExpectedBlobSha256 'd64d865f4691094dcffdef9cd6c85fc5b50f8953b0443fa3f66dc63e79bbdfeb' -Label 'README-AR.md'
+Assert-PackageFile -Path $testsSource -ExpectedBlobSha256 '1d74196aab19335f98fe950e9afeac5990650cf2980aa033efd13681eb644b03' -Label 'tests/remote-agent-contract.test.mjs'
 
 $manifest = Get-Content -LiteralPath $manifestSource -Raw | ConvertFrom-Json
 if ($manifest.name -ne 'Foresight Home Remote Agent' -or
