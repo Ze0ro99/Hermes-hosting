@@ -112,5 +112,5 @@ test('packaged files match their pinned Git blob SHA-256 identifiers', () => {
   assert.equal(gitBlobSha256(Buffer.from(readme, 'utf8')), '137f1a514730c88891e77c69fc3804339a4e22b4c7c7ddcd2835a436334ef413');
   assert.equal(manifest.version, '0.1.1');
   assert.ok(readme.includes('تنبيه سلامة الحزمة'));
-  assert.ok(readme.includes('تم التحقق من ملف المثبّت') === false);
+  assert.ok(readme.includes('تم التحقق من ملف المثبّت.'));
 });

@@ -71,7 +71,7 @@ $testsSource = Join-Path (Split-Path -Parent $PSScriptRoot) 'tests\remote-agent-
 Assert-PackageFile -Path $agentSource -ExpectedBlobSha256 '96a2a0615bfb82d51d990af506d539570ecf5c3d30ec21417ee5c5ab9f7a51da' -Label 'Agent.ps1'
 Assert-PackageFile -Path $manifestSource -ExpectedBlobSha256 '48e92c524df035d6d550c4d4a1528f67a80d04d1c3c21a627187b73ad06a6465' -Label 'agent-version.json'
 Assert-PackageFile -Path $readmeSource -ExpectedBlobSha256 '137f1a514730c88891e77c69fc3804339a4e22b4c7c7ddcd2835a436334ef413' -Label 'README-AR.md'
-Assert-PackageFile -Path $testsSource -ExpectedBlobSha256 '24264f2dcc5049618e125b372bc23ab0bb4b02773e6c5de1c56b1cb62a6a852e' -Label 'tests/remote-agent-contract.test.mjs'
+Assert-PackageFile -Path $testsSource -ExpectedBlobSha256 '176f6392d0081f2078d8b1d7474eee513e5bdcf0af3f341a9d2131975cd41272' -Label 'tests/remote-agent-contract.test.mjs'
 
 $manifest = Get-Content -LiteralPath $manifestSource -Raw | ConvertFrom-Json
 if ($manifest.name -ne 'Foresight Home Remote Agent' -or
