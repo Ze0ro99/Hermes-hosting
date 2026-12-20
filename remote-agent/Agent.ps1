@@ -32,7 +32,7 @@ function InitToken {
   $secure=ConvertTo-SecureString $encrypted
   $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
   try{$script:Token=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}
-  $script:Headers=@{Authorization="Bearer $script:Token";Accept="application/vnd.github+json";"X-GitHub-Api-Version"="2022-11-28";"User-Agent"="Foresight-Home-Agent/0.1.0"}
+  $script:Headers=@{Authorization="Bearer $script:Token";Accept="application/vnd.github+json";"X-GitHub-Api-Version"="2022-11-28";"User-Agent"="Foresight-Home-Agent/0.1.1"}
 }
 function Gh([string]$method,[string]$path,[object]$body=$null) {
   if($path -notmatch "^/repos/Ze0ro99/Hermes-hosting(/|\?)"){throw "Blocked GitHub path."}
