@@ -1,0 +1,46 @@
+{
+  "name": "Foresight Home Remote Agent",
+  "version": "0.1.1",
+  "protocol": "foresight.remote-ops.v1",
+  "release_date": "2026-12-20",
+  "source_repository": "Ze0ro99/Hermes-hosting",
+  "source_branch": "feature/phone-controlled-home-agent",
+  "update_policy": "reviewed-pr-only",
+  "integrity": {
+    "algorithm": "Git SHA-256 blob object ID",
+    "installer": "independent verification against a maintainer-provided object ID is required before execution",
+    "payload_verification": "fail-closed before Docker checks, token prompt, or installation writes",
+    "files": [
+      "Agent.ps1",
+      "agent-version.json",
+      "README-AR.md",
+      "../tests/remote-agent-contract.test.mjs"
+    ]
+  },
+  "poll_interval_seconds": 60,
+  "daily_task_limit": 20,
+  "allowed_tasks": [
+    "host_audit",
+    "hermes_audit",
+    "pi_network_diagnostics",
+    "backup_inventory",
+    "check_agent_update",
+    "restart_hermes_webui"
+  ],
+  "hard_denials": [
+    "restart_pi_network",
+    "docker_exec",
+    "arbitrary_shell",
+    "docker_compose_up",
+    "docker_compose_down",
+    "docker_pull",
+    "docker_build",
+    "docker_prune",
+    "docker_volume_rm",
+    "docker_engine_restart",
+    "wallet_access",
+    "pi_signing",
+    "supabase_writes",
+    "subscription_changes"
+  ]
+}
